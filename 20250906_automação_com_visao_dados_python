@@ -1,0 +1,216 @@
+1) Prepare o projeto local
+
+No seu computador:
+
+# Crie a pasta do projeto e entre nela
+mkdir fraude-relatorio-automatico
+cd fraude-relatorio-automatico
+
+# Crie e ative um ambiente virtual (Windows)
+python -m venv .venv
+.venv\Scripts\activate
+
+# macOS/Linux
+# python3 -m venv .venv
+# source .venv/bin/activate
+
+# Instale dependências
+pip install schedule pandas matplotlib python-dotenv
+
+2) Crie os arquivos do projeto
+
+Crie estes 5 arquivos com o conteúdo abaixo:
+
+app.py
+import os
+import smtplib
+import schedule
+import time
+import pandas as pd
+import matplotlib.pyplot as plt
+
+from io import BytesIO
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+from email.mime.base import MIMEBase
+from email import encoders
+from dotenv import load_dotenv
+
+# Carrega variáveis do .env
+load_dotenv()
+
+REMETENTE = os.getenv("EMAIL_USER")
+SENHA = os.getenv("EMAIL_APP_PASSWORD")
+DESTINATARIO = os.getenv("EMAIL_TO", REMETENTE)
+URL_DADOS = os.getenv(
+    "DATA_URL",
+    # Exemplo de fonte pública (troque pela sua fonte depois)
+    "https://raw.githubusercontent.com/mwaskom/seaborn-data/master/tips.csv",
+)
+
+def gerar_insights(df: pd.DataFrame) -> str:
+    partes = []
+    partes.append(f"🔎 Total de registros: {len(df)}")
+    if {"total_bill", "tip"}.issubset(df.columns):
+        partes.append(f"💰 Valor médio (total_bill): {df['total_bill'].mean():.2f}")
+        partes.append(f"🍷 Gorjeta média (tip): {df['tip'].mean():.2f}")
+        partes.append(f"📈 Correlação conta x gorjeta: {df['total_bill'].corr(df['tip']):.2f}")
+    if "day" in df.columns:
+        partes.append("👥 Dias com mais movimentação:")
+        partes.append(df["day"].value_counts().to_string())
+    return "\n".join(partes)
+
+def gerar_grafico(df: pd.DataFrame) -> BytesIO:
+    plt.figure(figsize=(7, 4))
+    if {"day", "total_bill"}.issubset(df.columns):
+        df.groupby("day")["total_bill"].mean().plot(kind="bar")
+        plt.title("Média de gastos por dia")
+        plt.xlabel("Dia")
+        plt.ylabel("Valor médio")
+    else:
+        df.head(10).plot(kind="bar")
+        plt.title("Amostra dos dados (top 10 linhas)")
+        plt.xlabel("Índice")
+        plt.ylabel("Valor")
+    buffer = BytesIO()
+    plt.tight_layout()
+    plt.savefig(buffer, format="png")
+    buffer.seek(0)
+    plt.close()
+    return buffer
+
+def enviar_email(insights: str, anexo_png: BytesIO):
+    msg = MIMEMultipart()
+    msg["From"] = REMETENTE
+    msg["To"] = DESTINATARIO
+    msg["Subject"] = "📊 Relatório Automático - Prevenção a Fraudes"
+
+    corpo = f"""Olá,
+
+Aqui estão os insights gerados automaticamente a partir da fonte pública:
+
+{insights}
+
+Em anexo, o gráfico correspondente.
+
+Abs,
+Seu robô Python 🤖
+"""
+    msg.attach(MIMEText(corpo, "plain", "utf-8"))
+
+    part = MIMEBase("application", "octet-stream")
+    part.set_payload(anexo_png.read())
+    encoders.encode_base64(part)
+    part.add_header("Content-Disposition", 'attachment; filename="grafico.png"')
+    msg.attach(part)
+
+    with smtplib.SMTP("smtp.gmail.com", 587) as server:
+        server.starttls()
+        server.login(REMETENTE, SENHA)
+        server.sendmail(REMETENTE, DESTINATARIO, msg.as_string())
+
+def job():
+    try:
+        df = pd.read_csv(URL_DADOS)
+        insights = gerar_insights(df)
+        grafico = gerar_grafico(df)
+        enviar_email(insights, grafico)
+        print("✅ Relatório enviado com sucesso.")
+    except Exception as e:
+        print("❌ Erro no job:", e)
+
+if __name__ == "__main__":
+    # ajuste o intervalo via variável de ambiente SCHEDULE_MINUTES (padrão: 5)
+    minutes = int(os.getenv("SCHEDULE_MINUTES", "5"))
+    schedule.every(minutes).minutes.do(job)
+
+    print("⏳ Agendado. Pressione Ctrl+C para encerrar.")
+    job()  # dispara uma vez ao iniciar
+    while True:
+        schedule.run_pending()
+        time.sleep(5)
+
+.env (NÃO faça commit desse arquivo)
+EMAIL_USER=seuemail@gmail.com
+EMAIL_APP_PASSWORD=senha_de_app_do_gmail
+EMAIL_TO=destinatario@gmail.com
+DATA_URL=https://raw.githubusercontent.com/mwaskom/seaborn-data/master/tips.csv
+SCHEDULE_MINUTES=5
+
+requirements.txt
+pandas>=2.0.0
+matplotlib>=3.7.0
+schedule>=1.2.0
+python-dotenv>=1.0.0
+
+.gitignore
+# venv
+.venv/
+# caches
+__pycache__/
+*.pyc
+# IDEs
+.vscode/
+.idea/
+# artefatos
+*.png
+# dotenv
+.env
+
+README.md
+# Relatório Automático de Fraude (exemplo com fonte pública)
+
+Este projeto baixa dados de uma **fonte pública**, gera **insights** e um **gráfico**, e envia tudo **por e-mail** em intervalos definidos.
+
+## Como funciona
+- Lê um CSV público (troque a variável `DATA_URL` no `.env`).
+- Calcula estatísticas básicas e (quando possível) uma correlação.
+- Gera um gráfico com `matplotlib`.
+- Envia e-mail via Gmail (senha de **app** + 2FA).
+
+## Executando localmente
+```bash
+python -m venv .venv
+# Windows
+.venv\Scripts\activate
+# macOS/Linux
+# source .venv/bin/activate
+
+pip install -r requirements.txt
+cp .env.example .env  # (se você criar um .env.example)
+# edite .env com suas credenciais/URL
+python app.py
+
+
+Importante: nunca versionar .env. Revogue senhas expostas.
+
+Variáveis de ambiente
+
+EMAIL_USER – remetente Gmail
+
+EMAIL_APP_PASSWORD – senha de app do Gmail (com 2FA)
+
+EMAIL_TO – destinatário
+
+DATA_URL – URL da base pública (CSV)
+
+SCHEDULE_MINUTES – intervalo do agendamento (minutos)
+
+Licença
+
+MIT
+
+
+(Se quiser, crie também um `LICENSE` com o texto MIT.)
+
+## 4) Versione e envie ao GitHub
+Substitua a URL abaixo pelo endereço do seu repositório (mostra na página do repo):
+
+```bash
+# Inicialize o repositório git local
+git init
+git add .
+git commit -m "feat: relatório automático com leitura de fonte pública e envio por e-mail"
+git branch -M main
+git remote add origin https://github.com/SEU_USUARIO/fraude-relatorio-automatico.git
+git push -u origin main
